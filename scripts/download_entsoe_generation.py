@@ -110,6 +110,12 @@ QUERIES = {
     # which version ENTSO-E keeps (temp_phase4_log.md 1, 6).
     "load_forecast_dayahead": lambda: client.query_load_forecast(
         "BE", start=start, end=end, process_type="A01"),
+    # day-ahead net position (implicit allocation = single day-ahead coupling result), MW,
+    # positive = export. Phase 4 covariate: the market result is published at ~12:57,
+    # before the 14:00 re-plan (EPEX "Day-Ahead MRC Processes" p. 6; temp_phase4_log.md 12).
+    # Replaces Elia ods023 (nominations, different values, timing unclear).
+    "net_position_dayahead": lambda: client.query_net_position(
+        "BE", start=start, end=end, dayahead=True),
 }
 
 Path("data").mkdir(parents=True, exist_ok=True)
