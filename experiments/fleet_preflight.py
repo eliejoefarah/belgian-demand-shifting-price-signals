@@ -97,6 +97,22 @@ def check_gurobi():
     return []
 
 
+def check_highs():
+    """Small MILP (big-M binary, like the MPC's water heater) on the HiGHS backend."""
+    from fleet_harness import highs_backend as hb
+
+    m = hb.Model("preflight")
+    m.Params.TimeLimit = 10
+    x = m.addVars(range(2500), ub=1.0, name="x")
+    b = m.addVar(vtype=hb.GRB.BINARY, name="b")
+    m.addConstr(x[0] <= b)
+    m.setObjective(-sum(x.values()) + 0.5 * b, hb.GRB.MINIMIZE)
+    m.optimize()
+    if m.Status != hb.GRB.OPTIMAL or abs(m.ObjVal - (-2499.5)) > 1e-6:
+        return [f"HiGHS test model status {m.Status}, objective {m.ObjVal}"]
+    return []
+
+
 def check_output(out_root):
     try:
         out_root.mkdir(parents=True, exist_ok=True)
@@ -113,12 +129,20 @@ def main(argv=None):
     p.add_argument("--tot-houses", type=int, default=500)
     p.add_argument("--out-root", type=Path, default=FLEET_DIR)
     p.add_argument("--skip-gurobi", action="store_true")
+    p.add_argument("--solver", default="gurobi", choices=["gurobi", "highs"],
+                   help="highs: check the HiGHS backend instead of the Gurobi licence")
     args = p.parse_args(argv)
 
     problems, n_csv = check_configs(args.years, args.tot_houses)
     print(f"configs: {args.tot_houses} houses, {n_csv} distinct CSV inputs checked for {args.years}")
     problems += check_output(args.out_root)
-    if not args.skip_gurobi:
+    if args.solver == "highs":
+        try:
+            problems += check_highs()
+            print("highs: backend OK (2501-variable MILP solved)")
+        except Exception as e:  # noqa: BLE001
+            problems.append(f"HiGHS: {e!r}")
+    elif not args.skip_gurobi:
         try:
             problems += check_gurobi()
             print("gurobi: full licence OK (2500-variable model solved)")

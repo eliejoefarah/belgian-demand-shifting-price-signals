@@ -86,6 +86,8 @@ def parse_args(argv=None):
     p.add_argument("--workers", type=int, default=None,
                    help="parallel houses (default: SLURM_CPUS_PER_TASK, else 10)")
     p.add_argument("--gurobi-threads", type=int, default=1, help="keep 1 for every thesis run")
+    p.add_argument("--solver", default="gurobi", choices=["gurobi", "highs"],
+                   help="MILP solver for the MPC (highs = no Gurobi licence, fleet_harness.highs_backend)")
     p.add_argument("--shard", type=int, default=None, help="this task's index (default SLURM_ARRAY_TASK_ID)")
     p.add_argument("--n-shards", type=int, default=None,
                    help="number of shards; required with SLURM unless the array is exactly 0..N-1")
@@ -122,7 +124,7 @@ def main(argv=None):
         houses = houses[shard::n_shards]
 
     workers = args.workers or env_int("SLURM_CPUS_PER_TASK", 10)
-    name = args.name or default_name(args.mode, args.year, args.days)
+    name = args.name or default_name(args.mode, args.year, args.days, args.solver)
     out_dir = args.out_root / name
 
     settings = {
@@ -130,6 +132,7 @@ def main(argv=None):
         "mode": args.mode,
         "days": args.days,
         "gurobi_threads": args.gurobi_threads,
+        "solver": args.solver,
         "disable_enforced": False,
         "tot_houses": args.tot_houses,
         "signal_name": "real_price",
@@ -209,8 +212,10 @@ def run_parallel(jobs, workers):
                 yield futures[fut], None, e
 
 
-def default_name(mode, year, days):
-    return f"baseline_{mode}_{year}" + (f"_{days}d" if days else "")
+def default_name(mode, year, days, solver="gurobi"):
+    """Folder name; non-Gurobi runs get a suffix so they never mix with the Phase 2 results."""
+    return (f"baseline_{mode}_{year}" + (f"_{days}d" if days else "")
+            + ("" if solver == "gurobi" else f"_{solver}"))
 
 
 def resolve_shard(shard, n_shards):

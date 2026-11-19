@@ -221,7 +221,10 @@ def is_done(out_dir, house):
 
 
 # Settings that must be identical for a saved result to count as "done" for a new run.
-RUN_KEYS = ("year", "mode", "days", "gurobi_threads", "disable_enforced", "tot_houses")
+RUN_KEYS = ("year", "mode", "days", "gurobi_threads", "disable_enforced", "tot_houses", "solver")
+# Value assumed when a key is missing (results saved before the key existed: all Phase 2
+# runs used Gurobi).
+RUN_KEY_DEFAULTS = {"solver": "gurobi"}
 
 
 def settings_mismatch(out_dir, house, settings):
@@ -229,9 +232,10 @@ def settings_mismatch(out_dir, house, settings):
     a done house differs from `settings`; empty if they match. Stops e.g. a 7-day smoke
     test saved in a folder from being taken as done by the full-year run."""
     meta = json.loads(house_paths(out_dir, house)["meta"].read_text())
-    wanted = {k: settings.get(k) for k in RUN_KEYS}
+    wanted = {k: settings.get(k, RUN_KEY_DEFAULTS.get(k)) for k in RUN_KEYS}
     wanted["signal"] = settings.get("signal_name", "real_price")
-    return {k: (meta.get(k), v) for k, v in wanted.items() if meta.get(k) != v}
+    saved = {k: meta.get(k, RUN_KEY_DEFAULTS.get(k)) for k in wanted}
+    return {k: (saved[k], v) for k, v in wanted.items() if saved[k] != v}
 
 
 def _atomic_write(path, write):
@@ -320,7 +324,14 @@ def _git(*args, cwd=REPO_ROOT):
 
 def provenance():
     """Code versions and machine, stored with every result."""
-    import gurobipy
+    from fleet_harness.highs_backend import version as highs_version
+
+    try:  # version only, no licence needed; absent on a Gurobi-free install
+        import gurobipy
+
+        gurobi_version = ".".join(map(str, gurobipy.gurobi.version()))
+    except ImportError:
+        gurobi_version = ""
 
     return {
         "git_commit": _git("rev-parse", "HEAD"),
@@ -328,7 +339,8 @@ def provenance():
         "git_dirty": bool(_git("status", "--porcelain")),
         "paper_commit": _git("rev-parse", "HEAD", cwd=PAPER_ROOT),
         "python": platform.python_version(),
-        "gurobi": ".".join(map(str, gurobipy.gurobi.version())),
+        "gurobi": gurobi_version,
+        "highs": highs_version(),
         "host": socket.gethostname(),
         "slurm_job_id": os.environ.get("SLURM_JOB_ID", ""),
         "slurm_array_task_id": os.environ.get("SLURM_ARRAY_TASK_ID", ""),
@@ -343,7 +355,7 @@ def run_and_save(house, out_dir, settings, prov):
     """Run one house with run_isolated and save it. Runs in a worker process.
 
     settings: keyword arguments for run_one_house_mpc (year, mode, days, gurobi_threads,
-    disable_enforced, signal_series ...); signal_name labels the signal in the JSON.
+    disable_enforced, solver, signal_series ...); signal_name labels the signal in the JSON.
     Never raises: a failure is written to house_{n}.error.txt and reported in the return
     value, so one bad house doesn't stop the others.
     """

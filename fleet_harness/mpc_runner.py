@@ -312,7 +312,38 @@ def _progress_logger(ems, house_num):
     return report
 
 
-def run_one_house_mpc(
+SOLVERS = ("gurobi", "highs")
+
+
+def solver_context(solver):
+    """Context in which Julian's MPC builds its models with `solver`.
+
+    "gurobi" (default) leaves mpc_ems untouched. "highs" swaps in fleet_harness.highs_backend,
+    a gurobipy look-alike solved with HiGHS, so no Gurobi licence is used (meeting with
+    Julian, 19 Nov: the WLS licence caps Lyra at 2 machines).
+    """
+    if solver == "gurobi":
+        return contextlib.nullcontext()
+    if solver == "highs":
+        from fleet_harness.highs_backend import use_highs
+
+        return use_highs()
+    raise ValueError(f"unknown solver {solver!r}, expected one of {SOLVERS}")
+
+
+def run_one_house_mpc(house_num, *args, solver="gurobi", **kwargs):
+    """Run one house with the MPC (see _run_one_house_mpc) on `solver` ("gurobi" or "highs").
+
+    With "highs", gurobi_threads must be 1 (HiGHS fixes its thread count per process, and
+    every thesis run uses 1 thread).
+    """
+    if solver == "highs" and kwargs.get("gurobi_threads", 1) != 1:
+        raise ValueError("solver='highs' runs with 1 thread: pass gurobi_threads=1")
+    with solver_context(solver):
+        return _run_one_house_mpc(house_num, *args, **kwargs)
+
+
+def _run_one_house_mpc(
     house_num,
     mode="realistic",
     signal_series=None,
