@@ -180,6 +180,20 @@ def run_year(year: int, method: str = "measured", extra_load_mw: pd.Series | Non
     return DispatchResult(year, method, hourly, dispatch, gen, avail, merit)
 
 
+def constant_rate_co2(res: DispatchResult) -> tuple[float, pd.Series]:
+    """Falsification baseline for the validation (temp_phase3_log.md 5.49): no dispatch at all,
+    every MW of merit demand emits the merit fleet's generation-weighted average rate.
+
+    Returns (rate in g/kWh, t CO2 per hour = demand_mw x rate / 1000)."""
+    rate = res.units.set_index("unit")["ef_g_per_kwh"]
+    obs = res.observed[rate.index.intersection(res.observed.columns)]
+    gen = obs.sum().sum()
+    if gen <= 0:
+        raise ValueError("no observed merit generation")
+    avg = float((obs * rate[obs.columns]).sum().sum() / gen)
+    return avg, res.hourly["demand_mw"] * avg / 1000
+
+
 def to_quarter_hours(hourly: pd.Series | pd.DataFrame):
     """Repeat each hourly value over its four quarter-hours (no interpolation)."""
     idx = pd.date_range(hourly.index[0], hourly.index[-1] + pd.Timedelta("45min"),

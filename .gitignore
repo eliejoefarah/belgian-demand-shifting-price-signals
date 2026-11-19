@@ -36,3 +36,5 @@ venv/
 out/
 logs/
 fleet_harness/out/
+
+presentations/

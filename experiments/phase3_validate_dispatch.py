@@ -7,7 +7,10 @@ For 2022 and 2023 (main run, measured unit rates):
   their calcError and (C) excluding hours with no merit unit running (d < 100 MW, where
   tied demands make their slope blow up) and the top decile;
 - a falsification test: the same validation for two deliberately wrong dispatches
-  (merit order reversed; every unit loaded pro rata to its available capacity);
+  (merit order reversed; every unit loaded pro rata to its available capacity), and a
+  baseline with no dispatch at all (every MW at the fleet's generation-weighted average
+  rate, dispatch_model.constant_rate_co2; added 18 Nov: it passes too, so the test checks
+  the level of the gas MEF, not the order);
 - the tables -> results/phase3/deetjen_validation_errors.csv.
 The Fig. 2-style figure is drawn by visualization_scripts.phase3_deetjen_validation.
 Results and interpretation: temp_phase3_log.md 5.49.
@@ -17,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from price_signals.dispatch_model import merit_order_dispatch, run_year
+from price_signals.dispatch_model import constant_rate_co2, merit_order_dispatch, run_year
 from price_signals.mef_validation import deetjen_validation
 
 OUT = Path("results/phase3")
@@ -61,6 +64,8 @@ def main():
             sim = pd.Series((disp * r).sum(axis=1) / 1000, index=d.index)
             v = deetjen_validation(d, hist, sim)
             rows += errors(v, name, year, name)
+        avg, const = constant_rate_co2(res)
+        rows += errors(deetjen_validation(d, hist, const), "constant", year, f"constant fleet average ({avg:.1f} g/kWh)")
     table = pd.DataFrame(rows)
     table.to_csv(OUT / "deetjen_validation_errors.csv", index=False)
     with pd.option_context("display.width", 200):

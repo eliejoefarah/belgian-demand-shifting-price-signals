@@ -5,6 +5,8 @@ import pandas as pd
 import pytest
 
 from price_signals.dispatch_model import (
+    DispatchResult,
+    constant_rate_co2,
     lost_capacity,
     merit_order_dispatch,
     run_year,
@@ -60,6 +62,17 @@ def test_lost_capacity_partial_hour_and_overlap():
     })
     lost = lost_capacity(o, ["A"], idx)["A"].tolist()
     assert lost == pytest.approx([50.0 + 40.0, 100.0, 0.0])
+
+
+def test_constant_rate_co2_is_generation_weighted():
+    idx = pd.date_range("2023-01-01", periods=2, freq="h", tz="UTC")
+    units = pd.DataFrame({"unit": ["a", "b"], "ef_g_per_kwh": [350.0, 450.0]})
+    observed = pd.DataFrame({"a": [300.0, 100.0], "b": [100.0, 0.0]}, index=idx)   # a 400 MWh, b 100 MWh
+    hourly = pd.DataFrame({"demand_mw": [400.0, 100.0]}, index=idx)
+    res = DispatchResult(2023, "measured", hourly, observed, observed, observed, units)
+    avg, co2 = constant_rate_co2(res)
+    assert avg == pytest.approx((400 * 350 + 100 * 450) / 500)       # 370
+    assert co2.tolist() == pytest.approx([400 * 0.370, 100 * 0.370])  # t per hour
 
 
 def test_to_quarter_hours_repeats():
