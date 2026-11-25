@@ -15,6 +15,12 @@
 #   sbatch --array=0 --partition=debug --cpus-per-task=8 --mem-per-cpu=1500M --time=01:00:00 \
 #       --export=ALL,YEAR=2023,EXTRA="--houses smoke --days 7 --name smoke_2023 --n-shards 1" hpc/fleet_baseline.slurm
 # (EXTRA's --n-shards 1 comes after the script's --n-shards 2; argparse keeps the last one.)
+# NEVER put commas inside --export: sbatch splits --export on commas, so
+# --export=ALL,EXTRA="--houses 2,10,31" passes only "--houses 2" and drops the rest
+# (job 2073812, 19 Nov: ran house 2 alone in the default folder). With a house list, set
+# the variables in the shell and pass --export=ALL, which forwards them unchanged:
+#   YEAR=2023 EXTRA="--solver highs --houses 2,10,31 --name test --n-shards 1" \
+#       sbatch --array=0 --export=ALL hpc/fleet_baseline.slurm
 # Resubmit only one task: --array=1 (the script always passes --n-shards 2, so task k
 # still takes houses k, k+2, ...; keep it equal to the size of --array=0-1).
 #

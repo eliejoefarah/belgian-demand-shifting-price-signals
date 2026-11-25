@@ -424,12 +424,17 @@ class Model:
         return lp
 
     def _solver(self):
-        if self._highs is None:
-            h = highspy.Highs()
-            h.setOptionValue("output_flag", False)
-            h.setOptionValue("threads", 1)
-            self._highs = h
-        return self._highs
+        # A new Highs instance for every solve. HiGHS's time_limit counts the TOTAL run time
+        # of one instance over all its run() calls, and clear()/clearSolver() do not reset
+        # that clock. Julian's MPC builds one model and re-solves it every step, so a reused
+        # instance hits TimeLimit (10 s) after 10 s of total solving and then returns "time
+        # limit" with no solution at 0.00 s on every step (Lyra job 2076102: 5 no-heating
+        # houses crashed around step 14,700; temp_phase5_log.md §1.8). Overhead ~0.3 ms/step.
+        h = highspy.Highs()
+        h.setOptionValue("output_flag", False)
+        h.setOptionValue("threads", 1)
+        self._highs = h
+        return h
 
     def optimize(self):
         if self.Params.Threads not in (1, None):

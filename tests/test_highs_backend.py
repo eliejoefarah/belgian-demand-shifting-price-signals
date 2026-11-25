@@ -153,6 +153,30 @@ def test_rebuild_many_times_does_not_grow():
     assert m.ObjVal == pytest.approx(10)
 
 
+def test_time_limit_is_per_solve_not_cumulative():
+    """Re-solving one model for longer than TimeLimit in total must keep solving to optimal.
+
+    HiGHS's time_limit counts an instance's total run time over all run() calls, so a reused
+    Highs object stopped at "time limit" with no solution once the total passed TimeLimit
+    (Lyra job 2076102, temp_phase5_log.md §1.8). The model is re-solved like the MPC's, one
+    solve per step.
+    """
+    import time
+
+    m = Model()
+    x = m.addVars(range(200), ub=2, name="x")
+    for i in range(199):
+        m.addConstr(x[i] + x[i + 1] >= 1)
+    m.setObjective(sum(x.values()))
+    m.Params.TimeLimit = 0.05
+    t0, n = time.perf_counter(), 0
+    while time.perf_counter() - t0 < 4 * m.Params.TimeLimit or n < 20:
+        m.optimize()
+        n += 1
+        assert m.status == GRB.OPTIMAL, f"solve {n}: status {m.status}"
+        assert x[0].x is not None
+
+
 def test_time_limit_status():
     """A hard knapsack with a tiny time limit stops at TIME_LIMIT (9), like Gurobi."""
     rng = np.random.default_rng(0)
