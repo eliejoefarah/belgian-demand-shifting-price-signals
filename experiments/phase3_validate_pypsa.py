@@ -17,7 +17,7 @@ from price_signals import pypsa_validation as pv
 
 ROOT = Path(__file__).resolve().parents[1]
 RES = ROOT / "results" / "phase3" / "pypsa"
-VARIANTS = ("cap7d_soft", "main")
+VARIANTS = ("cap7d_soft", "main", "cap7d_soft_uc-be")   # + unit commitment step 1 (25 Nov)
 
 
 def _read(path: Path) -> pd.DataFrame:
@@ -32,7 +32,8 @@ def main():
         d = ROOT / "data" / "pypsa_inputs" / str(year)
         bal, da, fl = _read(d / "balance.csv"), _read(d / "da_prices_observed.csv"), _read(d / "flows_observed.csv")
         for v in VARIANTS:
-            f = RES / f"{year}_d10_floor_cost-main_pmax-{v}_link-0.99_hourly.csv"
+            base, _, uc = v.partition("_uc-")
+            f = RES / f"{year}_d10_floor_cost-main_pmax-{base}_link-0.99{'_uc-' + uc if uc else ''}_hourly.csv"
             if not f.exists():
                 print(f"missing {f.name}: skipped")
                 continue

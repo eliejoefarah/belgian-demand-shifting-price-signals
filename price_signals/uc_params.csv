@@ -1,0 +1,14 @@
+category,fuel,eta_low,eta_high,min_on_h,min_off_h,min_stable_pu,start_fuel_gj_per_mw_warm,start_fix_eur_per_mw_warm,start_fuel_gj_per_mw_hot,start_fix_eur_per_mw_hot,start_fuel_gj_per_mw_cold,start_fix_eur_per_mw_cold
+Gas CCGT old 1,gas,0.33,0.44,3,3,0.5,7.6,72.83,4.1,43.85,9.7,79.09
+Gas CCGT old 2,gas,0.45,0.52,3,3,0.5,7.6,43.07,4.1,27.41,9.7,61.86
+Gas CCGT present,gas,0.53,0.60,2,2,0.4,7.6,25.06,4.1,21.93,9.7,36.02
+Gas conventional old 1,gas,0.25,0.38,5,5,0.2,7.6,68.13,4.1,32.89,9.7,69.69
+Gas conventional old 2,gas,0.39,0.42,5,5,0.2,7.6,45.42,4.1,28.19,9.7,58.73
+Gas OCGT old,gas,0.35,0.38,1,1,0.5,0.21,52.47,0.2,30.54,0.25,52.47
+Gas OCGT new,gas,0.39,0.44,1,1,0.4,0.21,20.36,0.2,17.23,0.25,24.28
+Hard coal old 1,hard_coal,0.30,0.37,8,8,0.4,18,69.69,10.5,49.33,21,93.97
+Hard coal old 2,hard_coal,0.38,0.43,6,6,0.4,18,50.12,10.5,42.29,21,81.44
+Hard coal new,hard_coal,0.44,0.46,5,5,0.25,18,42.29,10.5,30.54,21,57.17
+Lignite old 1,lignite,0.30,0.37,11,11,0.5,18,69.69,10.5,49.33,21,93.97
+Lignite old 2,lignite,0.38,0.43,9,9,0.5,18,50.12,10.5,42.29,21,81.44
+Lignite new,lignite,0.44,0.46,8,8,0.5,18,42.29,10.5,30.54,21,57.17

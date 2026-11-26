@@ -35,6 +35,10 @@ Three things are not in any git repo and must be set up by hand. Follow these st
 
 Then create the environment below.
 
+### Without a Gurobi licence
+
+The house MPC can also be solved with the open-source HiGHS solver (`highspy`, in `environment.yml`): pass `--solver highs` to `experiments/fleet_baseline.py` and `experiments/fleet_preflight.py`, or `solver="highs"` to `fleet_harness.mpc_runner.run_one_house_mpc`. On 20 houses (full year 2023, compared with Gurobi house by house), the total opex differs by 0.009 % and each house by at most 0.28 %. HiGHS is slower, though: about 6× more wall time in total, and from 1.3× for houses without heat-pump decisions up to 11× for the hardest house. A house-year took 2.5 h on average and up to **20.7 h** (house 309) on one CÉCI Lyra core, against 23 min and 1.9 h with Gurobi. Set job time limits accordingly.
+
 ## Environment setup
 
 The environment is frozen in `environment.yml` (conda + pip, Python 3.13). To rebuild it from the repo root:

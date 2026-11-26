@@ -80,17 +80,38 @@ def main():
     ap.add_argument("--cost", default="main", choices=["main", "be_ttf", "uka_ccm"])
     ap.add_argument("--p-max", default="cap7d_soft", choices=["cap7d_soft", "main", "nl_other_gas", "cap7d"])
     ap.add_argument("--link-q", default="0.99", choices=["0.99", "0.95", "max"])
-    ap.add_argument("--fix-links", action="store_true")
+    ap.add_argument("--fix-links", nargs="?", const="all", default=None, choices=["all", "be", "other", "gb"],
+                    help="links at observed flows: all (bare flag), be = only the BE borders, other = only the rest, "
+                         "gb = the 3 GB links (explicit auctions)")
+    ap.add_argument("--np-box", default=None, choices=["be"],
+                    help="item 6: BE Core net position within JAO's flow-based min/max (data/raw/jao/minmax_np_YEAR.csv)")
+    ap.add_argument("--maxbex", action="store_true",
+                    help="item 6: Core AC border limits = min(monthly p99, hourly JAO MaxBex) (data/raw/jao/maxbex_YEAR.csv)")
+    ap.add_argument("--fr-nuclear-observed", action="store_true",
+                    help="item 6 diagnostic: FR nuclear capped at its observed output")
+    ap.add_argument("--forecast", nargs="?", const="all", default=None, choices=["all", "be"],
+                    help="item 5: inputs as known at 14:00 D-1 (data/pypsa_inputs_forecast/YEAR, main cost, trailing link "
+                         "limits); be = only BE forecast, other zones actual (decomposition)")
+    ap.add_argument("--uc", default=None, choices=["be"],
+                    help="linearised unit commitment (ENTSO-E PEMMDB parameters): be = the 10 BE merit units")
     a = ap.parse_args()
     link_q = a.link_q if a.link_q == "max" else float(a.link_q)
     t0 = time.time()
-    inp = pm.load_inputs(a.year, a.cost, a.p_max, link_q)
+    fix = a.fix_links if a.fix_links not in (None, "all") else (a.fix_links == "all")
+    if a.forecast:
+        if a.fix_links or a.np_box or a.maxbex or a.fr_nuclear_observed or a.cost != "main" or a.link_q != "0.99":
+            ap.error("--forecast runs the main setting only (no diagnostics / sensitivities on top)")
+        inp = pm.load_forecast_inputs(a.year, a.p_max, a.forecast)
+    else:
+        inp = pm.load_inputs(a.year, a.cost, a.p_max, link_q, a.fr_nuclear_observed, a.np_box, a.maxbex)
     months = pm.months_of(inp["demand"].index)
     chunks = []
     res = None
     for i, m in enumerate(months, 1):
         r = pm.run_year(a.year, delta_mw=a.delta, floor=not a.no_floor, cost=a.cost, p_max=a.p_max,
-                        link_q=link_q, fix_links=a.fix_links, inp=inp, months=[m])
+                        link_q=link_q, fix_links=fix, inp=inp, months=[m], uc=a.uc,
+                        fr_nuclear_observed=a.fr_nuclear_observed, np_box=a.np_box, maxbex=a.maxbex,
+                        forecast=(True if a.forecast == "all" else a.forecast) or False)
         chunks.append(r)
         print(f"  month {i}/12 solved ({time.time() - t0:.0f} s)", flush=True)
     res = pm.PypsaResult(a.year, chunks[0].settings, pd.concat([c.hourly for c in chunks]),
