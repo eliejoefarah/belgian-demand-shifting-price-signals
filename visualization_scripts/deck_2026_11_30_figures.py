@@ -16,6 +16,9 @@ not saved to a CSV) is a constant with its log reference.
   d30_horizon_value.png         results/phase4/item8_horizon_value_grid_mpc_window.csv + calibrations,
                                 water-heater summary (item 8, Step 0)
   d30_timeline.png              PLAN.md timeline, status 30 Nov
+  d30_kpi_test.png              tests/test_discomfort_kpi_offset.py run() rows (item 2, fake-house KPI test)
+  d30_kpi_test_output.txt       the same test's printed table (read by diagrams/diag_08_kpi_test_code.tex)
+  d30_kpi_fix_output.txt        tests/test_discomfort_kpi_fix.py printed table (read by diagrams/diag_09_kpi_fix.tex)
 """
 import argparse
 import pickle
@@ -58,7 +61,6 @@ def fig_highs(out):
     ax.set_yticks(y, [f"house {h}" for h in c.index], fontsize=7)
     ax.set_xlabel("opex, HiGHS − Gurobi (%)")
     ax.set_title("Same results: total +0.009 %", loc="left", fontsize=9)
-    ax.text(0.0, -1.3, "shaded: ±0.1 % bar", fontsize=7, color=MUTED, ha="center")
     tidy(ax)
     ax = axes[1]
     ax.barh(y, c["wall_ratio"], height=0.6, color=SERIES[0])
@@ -165,23 +167,27 @@ def fig_response(out):
 
 
 def fig_price_consistency(out):
+    """Option (a) vs PyPSA, all hours and price-separated BE hours (coupling-aware dropped from the deck, 30 Nov)."""
     d = pd.read_csv(P3 / "coupling_aware_mef_price.csv")
     d = d[(d.tau == 1) & (d.partial_rule == "pypsa")]
     fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.8), sharey=True)
-    models = [("mae_option_a", "option (a)\nBE merit order", MUTED), ("mae_pypsa", "PyPSA\n5 zones", SERIES[0]),
-              ("mae_coupling_aware", "coupling-\naware", SERIES[2])]
+    models = [("mae_option_a", "option (a), BE merit order", MUTED), ("mae_pypsa", "PyPSA, 5 zones", SERIES[0])]
+    regimes = [("all", "all hours"), ("separated", "BE price-separated\nhours")]
+    w = 0.36
     for ax, y in zip(axes, (2022, 2023)):
         g = d[d.year == y].set_index("regime")
-        for i, (c, lab, col) in enumerate(models):
-            v = g.loc["all", c]
-            ax.bar(i, v, width=0.6, color=col)
-            ax.text(i, v + 1, f"{v:.1f}", ha="center", fontsize=8)
-        sep = g.loc["separated"]
-        ax.set_title(f"{y} (separated hours: (a) {sep.mae_option_a:.0f} vs PyPSA {sep.mae_pypsa:.0f})",
-                     loc="left", fontsize=8.5)
-        ax.set_xticks(range(3), [m[1] for m in models], fontsize=7.5)
+        for i, (reg, _) in enumerate(regimes):
+            for j, (c, lab, col) in enumerate(models):
+                v = g.loc[reg, c]
+                x = i + (j - 0.5) * w
+                ax.bar(x, v, width=w * 0.92, color=col, label=lab if i == 0 else None)
+                ax.text(x, v + 1, f"{v:.0f}", ha="center", fontsize=8)
+        ax.set_title(str(y), loc="left", fontsize=9, fontweight="bold")
+        ax.set_xticks(range(len(regimes)), [r[1] for r in regimes], fontsize=7.5)
         tidy(ax)
     axes[0].set_ylabel("|implied marginal cost − observed\nBE price|, MAE (EUR/MWh)")
+    axes[0].set_ylim(0, 75)
+    axes[1].legend(frameon=False, fontsize=7.5, loc="upper right")
     fig.tight_layout()
     save(fig, out, "d30_price_consistency.png")
 
@@ -202,10 +208,9 @@ def fig_signal_capture(out):
     rows = []
     for y in (2022, 2023):
         best = max(_cap(fe, y, variant="persist_2d"), _cap(fe, y, variant="persist_7d"))
-        r = {"year": y, "best_persistence": best,
+        r = {"year": y, "naive: MEF of 2 or 7 days earlier": best,
              "PyPSA day-ahead (point forecast)": _cap(fe, y, variant="fc"),
              "option (a), day-ahead": _cap(sv, y, signal="a_via", scored_against="pypsa"),
-             "option (a), perfect information": _cap(sv, y, signal="a_actual", scored_against="pypsa"),
              "coupling-aware, day-ahead": _cap(ca, y, tau=1, partial_rule="pypsa", variant="coupling_aware_fc"),
              "PyPSA at Δ 500 MW (fleet scale)": float(de[(de.year == y) & (de.delta_mw == 500)
                                                           & (de.signal == "pypsa_fc")].iloc[0]["captured_k4_pct"]),
@@ -213,21 +218,22 @@ def fig_signal_capture(out):
              "ensemble mean, 20 scenarios": _cap(en, y, variant="ens20_mean")}
         rows.append(r)
     t = pd.DataFrame(rows).set_index("year")
-    sigs = [c for c in t.columns if c != "best_persistence"]
+    sigs = list(t.columns)                       # 30 Nov: pass lines removed, naive baseline shown as a bar
     fig, ax = plt.subplots(figsize=(7.6, 3.9))
     y = np.arange(len(sigs))[::-1]
     h = 0.36
     ax.barh(y + h / 2, t.loc[2022, sigs], height=h, color=Y22, label="2022")
     ax.barh(y - h / 2, t.loc[2023, sigs], height=h, color=Y23, label="2023")
-    for yr, col, off in ((2022, Y22, h / 2), (2023, Y23, -h / 2)):
-        b = t.loc[yr, "best_persistence"]
-        ax.plot([b + 20] * 2, [-0.8, len(sigs) - 0.2], color=col, lw=1.2, ls="--")
-        ax.text(b + 20.5, len(sigs) - 0.35 - (0 if yr == 2022 else 0.45),
-                f"pass line {yr}: persistence {b:.0f} % + 20", fontsize=7, color=INK)
+    for yr, off in ((2022, h / 2), (2023, -h / 2)):
+        for yy, c in zip(y, sigs):
+            v = t.loc[yr, c]
+            ax.text(v + (0.6 if v >= 0 else -0.6), yy + off, f"{v:.0f}", va="center",
+                    ha="left" if v >= 0 else "right", fontsize=6.5, color=INK)
+    ax.axhline(len(sigs) - 1.5, color=GRID, lw=1)
     ax.axvline(0, color=MUTED, lw=0.8)
     ax.set_yticks(y, sigs, fontsize=8)
     ax.set_xlabel("share of the best possible reduction captured, 4 cleanest hours a day (%)")
-    ax.set_xlim(-25, 45)
+    ax.set_xlim(-25, 35)
     legend_years(ax, loc="lower right")
     tidy(ax)
     save(fig, out, "d30_signal_capture.png")
@@ -261,44 +267,17 @@ def fig_knife_edge(out, start="2023-03-06", days=4):
 
 
 def fig_horizon(out):
+    """Grid-side value of looking past the MPC window (30 Nov: device panel and reach markers removed)."""
     g = pd.read_csv(ROOT / "results/phase4/item8_horizon_value_grid_mpc_window.csv")
-    dev = pd.read_csv(ROOT / "results/phase4/item8_horizon_value_devices.csv").set_index(["device", "metric"])["value"]
-    taus = []
-    for f in sorted((ROOT / "results" / "calibration").glob("house_*_realistic_cal2023.pkl")):
-        cals = pickle.load(open(f, "rb"))[0]
-        if cals:
-            taus.append(cals[0]["therm_res"] * cals[0]["therm_cap"] / 3600)
-    coast = np.array(taus) * np.log((24.2 - 5) / (19.2 - 5))
-    fig, axes = plt.subplots(1, 2, figsize=(7.8, 3.0), gridspec_kw={"width_ratios": [1.15, 1]})
-    ax = axes[0]
+    fig, ax = plt.subplots(figsize=(5.6, 3.0))
     for (ser, k), col, lab in ((("pypsa_mef", 4), SERIES[0], "PyPSA marginal CO$_2$"),
                                (("gas_share", 4), SERIES[1], "BE gas share")):
         s = g[(g.series == ser) & (g.k == k)].sort_values("lead_h")
         ax.plot(s.lead_h, s.extra_vs_mpc_window_pct, color=col, lw=2, marker="o", ms=4, label=lab)
-    ax.axvspan(0, 24, color=GRID, alpha=0.7, lw=0)
-    ax.text(12, 95, "reachable by\nmost devices", ha="center", fontsize=7, color=MUTED)
     ax.set_xlabel("hours added after the MPC window")
     ax.set_ylabel("extra reduction vs the MPC's\nown window, perfect foresight (%)")
     ax.set_xticks([0, 24, 48, 72, 96, 120, 144])
     ax.legend(frameon=False, fontsize=7.5, loc="lower right")
-    ax.set_title("Grid side: more hours, more clean hours", loc="left", fontsize=9)
-    tidy(ax)
-    ax = axes[1]
-    items = [("building (band coast, 5 °C out)", np.quantile(coast, [0.1, 0.5, 0.9])),
-             ("water heater (store / draw)", [dev[("water_heater", "reach_h_p10")], dev[("water_heater", "reach_h_p50")],
-                                              dev[("water_heater", "reach_h_p90")]]),
-             ("EV charging time needed", [np.nan, 2.8, 7.7])]
-    for i, (lab, (lo, med, hi)) in enumerate(items[::-1]):
-        if np.isfinite(lo):
-            ax.plot([lo, hi], [i, i], color=SERIES[0], lw=2)
-        else:
-            ax.plot([med, hi], [i, i], color=SERIES[0], lw=2)
-        ax.plot(med, i, "o", color=SERIES[0], ms=6)
-        ax.text(hi + 1.5, i, f"median {med:.1f} h", va="center", fontsize=7)
-    ax.set_yticks(range(len(items)), [l for l, _ in items[::-1]], fontsize=7.5)
-    ax.set_xlabel("hours (dot = median, line = p10–p90; EV p50–p90)")
-    ax.set_xlim(0, 80)
-    ax.set_title("Device side: 93 % of EV sessions end inside the window", loc="left", fontsize=8.5)
     tidy(ax)
     fig.tight_layout()
     save(fig, out, "d30_horizon_value.png")
@@ -332,6 +311,87 @@ def fig_timeline(out, today="2026-11-30", submission="2027-05-15"):
     save(fig, out, "d30_timeline.png")
 
 
+def _kpi_test(name="test_discomfort_kpi_offset"):
+    """A test module of tests/, loaded from its path (tests/ is not a package)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, ROOT / "tests" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def fig_kpi_test(out):
+    """The fake-house KPI test: its rows drawn as a timeline, and its printed output saved for the deck."""
+    import contextlib
+    import io
+    m = _kpi_test()
+    rows = m.run()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        m.show(rows)
+    (out / "d30_kpi_test_output.txt").write_text(buf.getvalue().strip("\n") + "\n")
+    print(f"saved {out / 'd30_kpi_test_output.txt'}")
+
+    t0 = rows[0][0]
+    h = lambda t: (t - t0).total_seconds() / 3600  # hours from the first step
+    step_h = m.STEP.total_seconds() / 3600
+    fig, ax = plt.subplots(figsize=(7.6, 3.1))
+    lo, hi = m.OCCUPIED[0] - 1.5, m.OCCUPIED[0] + 0.6
+    for t, T0, T1, band, band_kpi, k, e in rows:
+        a, b = h(t), h(t) + step_h
+        if band[0] >= lo:  # occupied band: shade it; the absent band [5, 40] covers the whole axis
+            ax.fill_between([a, b], band[0], band[1], color=GOOD, alpha=0.12, lw=0)
+        ax.plot([a, b], [band[0]] * 2, color=GOOD, lw=2.2, solid_capstyle="butt")
+        ax.plot([a, b], [band_kpi[0]] * 2, color=CRIT, lw=1.6, ls=(0, (4, 2)))
+        if T1 < band_kpi[0]:
+            ax.fill_between([a, b], [band_kpi[0]] * 2, [T0, T1], color=CRIT, alpha=0.25, lw=0)
+            ax.text(b - 0.03 * step_h, band_kpi[0] + 0.08, f"KPI uses the bound of step {t - m.STEP:%H:%M}, {band_kpi[0]:.1f} °C\n"
+                    f"→ books {k:.3f} Kh (red area)", color=CRIT,
+                    fontsize=7.5, fontweight="bold", ha="right", va="bottom")
+        if band[0] < lo:  # band of step t is far below the axis: say where it is
+            ax.annotate(f"eq. (7.21): bound of step {t:%H:%M} = {band[0]:.0f} °C\n(band [{band[0]:.0f}, "
+                        f"{band[1]:.0f}] °C, nobody home) → {e:.0f} Kh", xy=(a + 0.12 * step_h, lo),
+                        xytext=(a + 0.03 * step_h, lo + 0.42), color=GOOD, fontsize=7.5, fontweight="bold",
+                        arrowprops=dict(arrowstyle="-|>", color=GOOD, lw=1.2))
+        else:
+            ax.text((a + b) / 2, band[0] + 0.12, f"people home: band [{band[0]:.1f}, {band[1]:.1f}] °C\n"
+                    f"KPI {k:.0f} Kh, eq. (7.21) {e:.0f} Kh", ha="center", fontsize=7.5, color=INK)
+    T = [(h(r[0]), r[1]) for r in rows] + [(h(rows[-1][0]) + step_h, rows[-1][2])]
+    ax.plot(*zip(*T), color=INK, lw=2, marker="o", ms=4, zorder=5)
+    leave = h(m.LEAVE)
+    ax.axvline(leave, color=MUTED, lw=0.8, ls=":")
+    ax.text(leave, hi + 0.03, "08:00 people leave, heating stops", ha="center", va="bottom", fontsize=7.5,
+            color=MUTED)
+    ticks = [h(r[0]) for r in rows] + [T[-1][0]]
+    ax.set_xticks(ticks, [f"{(t0 + pd.Timedelta(hours=x)):%H:%M}" for x in ticks])
+    ax.set_xlim(ticks[0] - 0.02, ticks[-1] + 0.02)
+    ax.set_ylim(lo, hi)
+    ax.set_ylabel("°C")
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+    ax.legend(handles=[Line2D([], [], color=INK, lw=2, marker="o", ms=4, label="indoor temperature"),
+                       Line2D([], [], color=GOOD, lw=2.2, label="lower bound of step t: eq. (7.21)"),
+                       Line2D([], [], color=CRIT, lw=1.6, ls=(0, (4, 2)),
+                              label="lower bound the KPI uses: step t − Δt"),
+                       Patch(color=CRIT, alpha=0.25, label="discomfort the KPI books")],
+              loc="lower left", frameon=False, fontsize=7.5)
+    tidy(ax)
+    fig.tight_layout()
+    save(fig, out, "d30_kpi_test.png")
+
+
+def fig_kpi_fix(out):
+    """tests/test_discomfort_kpi_fix.py: its printed table (as coded / fix / t + Δt vs eq. 7.21), saved for the deck."""
+    import contextlib
+    import io
+    m = _kpi_test("test_discomfort_kpi_fix")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        m.show(*m.run())
+    (out / "d30_kpi_fix_output.txt").write_text(buf.getvalue().strip("\n") + "\n")
+    print(f"saved {out / 'd30_kpi_fix_output.txt'}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "results" / "deck_figures_1130"))
@@ -339,7 +399,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     apply_style()
     for f in (fig_highs, fig_import_diagnostics, fig_price_coupling, fig_response, fig_price_consistency,
-              fig_signal_capture, fig_knife_edge, fig_horizon, fig_timeline):
+              fig_signal_capture, fig_knife_edge, fig_horizon, fig_timeline, fig_kpi_test,
+              fig_kpi_fix):
         f(out)
 
 

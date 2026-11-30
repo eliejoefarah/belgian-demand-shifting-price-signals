@@ -31,19 +31,22 @@ MODELS = {"pypsa_cap7d_soft": ("PyPSA cap7d_soft (default)", SERIES[0]),
           "option_a": ("Option (a), BE merit order", SERIES[2])}
 
 
-def present(df):
-    """MODELS entries that have rows in df (the UC variant only once its runs exist)."""
+DECK_SKIP = {"pypsa_cap7d_soft_uc_be"}  # 30 Nov deck: unit commitment slide dropped, so its curve is left out
+
+
+def present(df, skip=()):
+    """MODELS entries that have rows in df (the UC variant only once its runs exist), minus `skip`."""
     have = set(df["model"].unique())
-    return {m: v for m, v in MODELS.items() if m in have}
+    return {m: v for m, v in MODELS.items() if m in have and m not in skip}
 OBS_COLOR = "#8a8984"                 # neutral: the reference, not a series
 DIV = mcolors.LinearSegmentedColormap.from_list("div", ["#2a78d6", "#f0efec", "#e34948"])
 YEARS = (2022, 2023)
 
 
-def annual_panel(ax, df, zone):
+def annual_panel(ax, df, zone, skip=()):
     yr = df[(df["period"] == "year") & (df["quantity"] == "co2_mt") & (df["zone"] == zone)]
     bars = [("obs_gen", "Observed generation × model rates", OBS_COLOR)] + \
-           [(m, lab, col) for m, (lab, col) in present(df).items()]
+           [(m, lab, col) for m, (lab, col) in present(df, skip).items()]
     bars = [b for b in bars if not yr[(yr["model"] == b[0]) & (yr["fuel"] == "all_fuels")].empty]
     w = 0.8 / len(bars)
     top = 0
@@ -384,6 +387,122 @@ def main_extra():
         print(f"saved {out}")
 
 
+# ====================================================================== 30 Nov deck: split / zoomed versions
+DECK_DIR = ROOT / "results" / "deck_figures_1130"
+
+
+def _heat_norm(df):
+    mon = df[(df["comparison"] == "model_vs_obs_gen") & (df["quantity"] == "co2_mt") & (df["period"] != "year")
+             & (df["fuel"] != "all_fuels")]
+    lim = float(np.ceil(mon["diff"].abs().quantile(0.99) * 2) / 2)
+    return lim, mcolors.TwoSlopeNorm(vmin=-lim, vcenter=0, vmax=lim)
+
+
+def deck_annual(df):
+    """Top row of the item-4 figure only: annual CO2 per zone, without the UC variant."""
+    fig, axes = plt.subplots(1, len(ZONES), figsize=(15, 4.6))
+    for i, (ax, z) in enumerate(zip(axes, ZONES)):
+        annual_panel(ax, df, z, skip=DECK_SKIP)
+        if i == 0:
+            ax.set_ylabel("Mt CO₂ per year")
+            handles, labels = ax.get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 1.0), ncol=3, frameon=False, fontsize=9)
+    fig.text(0.06, -0.04, "Model scope = dispatchable nuclear, gas, coal, lignite, oil plants (BE: the 10 merit CCGTs). "
+             "Reported ETS also covers CHP, small units and CHP heat, hence the gap to the bars.",
+             fontsize=8.5, color=MUTED, ha="left")
+    fig.subplots_adjust(top=0.78, wspace=0.32)
+    return fig
+
+
+def deck_monthly(df):
+    """Monthly model - observed heatmaps per zone x fuel, one block per model (no UC variant)."""
+    lim, norm = _heat_norm(df)
+    models = present(df, DECK_SKIP)
+    n_rows = {m: len(heat_rows(df, m)[0]) for m in models}
+    fig = plt.figure(figsize=(16, 0.2 * sum(n_rows.values()) + 2.6))
+    g = fig.add_gridspec(len(models), 2, height_ratios=[n_rows[m] + 1.2 for m in models],
+                         width_ratios=[5, 1.15], hspace=0.55, wspace=0.02, top=0.95, bottom=0.17)
+    for k, m in enumerate(models):
+        im = heat_panel(fig.add_subplot(g[k, 0]), fig.add_subplot(g[k, 1]), df, m, norm)
+    cax = fig.add_axes([0.13, 0.05, 0.35, 0.018])
+    cb = fig.colorbar(im, cax=cax, orientation="horizontal", extend="both")
+    cb.outline.set_visible(False)
+    cb.set_label(f"Model − observed, Mt CO₂ per month (blue: model emits less, red: more; clipped at ±{lim:g})",
+                 fontsize=8.5, color=INK)
+    return fig
+
+
+def deck_duration(panels=(("BE", 2022), ("NL", 2022))):
+    """Two gas duration-curve panels, large, without the UC variant."""
+    d = pd.read_csv(RES / "emissions_vs_observed_duration.csv")
+    d = d[d["fuel"] == "gas"]
+    fig, axes = plt.subplots(1, len(panels), figsize=(12, 4.6))
+    series = [("observed", "Observed", INK, "-", 3.0)] + \
+             [(m, lab, col, "-" if m != "option_a" else "--", 2.2) for m, (lab, col) in present(d, DECK_SKIP).items()]
+    for ax, (z, y) in zip(axes, panels):
+        for m, lab, col, ls, lw in series:
+            e = d[(d["year"] == y) & (d["zone"] == z) & (d["model"] == m)]
+            if not e.empty:
+                ax.plot(e["pct_hours"], e["mw"] / 1000, ls, color=col, lw=lw, label=lab)
+        ax.set_title(f"{z.replace('_', '-')} gas, {y}", loc="left", fontweight="bold", fontsize=12)
+        ax.set_ylim(bottom=0)
+        ax.set_xlim(0, 100)
+        ax.set_xlabel("% of hours at or above")
+        tidy(ax)
+    axes[0].set_ylabel("Output, GW")
+    h, l = axes[0].get_legend_handles_labels()
+    fig.legend(h, l, loc="upper center", ncol=len(l), frameon=False, bbox_to_anchor=(0.5, 1.0), fontsize=10)
+    fig.subplots_adjust(top=0.82, wspace=0.18)
+    return fig
+
+
+def deck_cancellation(zones=("5 zones", "BE"), models=("pypsa_cap7d_soft", "option_a")):
+    """Error at four aggregation levels, few panels, plain-word levels (30 Nov deck)."""
+    c = pd.read_csv(RES / "emissions_vs_observed_cancellation.csv")
+    levels = list(__import__("price_signals.emissions_vs_observed", fromlist=["LEVELS"]).LEVELS)
+    labels = ["all fuels\ntogether,\nwhole year", "each fuel\nseparately,\nwhole year",
+              "each fuel,\neach month", "each fuel,\neach hour"]
+    fig, axes = plt.subplots(1, len(zones), figsize=(12, 4.6), sharey=True)
+    for ax, z in zip(axes, zones):
+        for m in models:
+            lab, col = MODELS[m]
+            for y in YEARS:
+                d = c[(c["zone"] == z) & (c["model"] == m) & (c["year"] == y)].set_index("level")
+                if d.empty:
+                    continue
+                v = d.loc[levels, "error_pct_of_obs"].to_numpy()
+                ax.plot(range(4), v, YEAR_STYLE[y], marker=YEAR_MARK[y], color=col, lw=2.4, ms=7, mec=SURF,
+                        label=f"{lab}, {y}")
+                if m == "pypsa_cap7d_soft" and y == 2022:       # the year the slide text quotes
+                    for k in range(4):
+                        ax.annotate(f"{v[k]:.1f} %" if v[k] < 10 else f"{v[k]:.0f} %", (k, v[k]),
+                                    textcoords="offset points", xytext=(0, 10) if k < 3 else (-10, -4),
+                                    ha="center" if k < 3 else "right", fontsize=10,
+                                    color=col, fontweight="bold")
+        ax.set_xticks(range(4), labels, fontsize=9)
+        ax.set_title("All 5 zones" if z == "5 zones" else z.replace("_", "-"), loc="left", fontweight="bold", fontsize=12)
+        tidy(ax)
+    axes[0].set_ylabel("CO₂ error, % of observed")
+    axes[0].set_ylim(bottom=0)
+    h, l = axes[-1].get_legend_handles_labels()
+    fig.legend(h, l, loc="upper center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 1.0), fontsize=9.5)
+    fig.subplots_adjust(top=0.82, wspace=0.12)
+    return fig
+
+
+def main_deck():
+    apply_style()
+    df = pd.read_csv(CSV)
+    DECK_DIR.mkdir(parents=True, exist_ok=True)
+    for name, fig in (("item4_annual", deck_annual(df)), ("item4_monthly", deck_monthly(df)),
+                      ("item4_duration", deck_duration()), ("item4_cancellation", deck_cancellation())):
+        out = DECK_DIR / f"d30_{name}.png"
+        fig.savefig(out, dpi=170, bbox_inches="tight")
+        plt.close(fig)
+        print(f"saved {out}")
+
+
 if __name__ == "__main__":
     main()
     main_extra()
+    main_deck()
