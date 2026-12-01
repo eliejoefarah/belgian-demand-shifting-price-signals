@@ -1,11 +1,14 @@
 """Phase 5 quick offline hypothesis tests (temp_phase5_log.md §5, pre-registered 26 Nov).
 
-    python -u -m experiments.phase5_quick_hypotheses baselines     # H-A
-    python -u -m experiments.phase5_quick_hypotheses ranker        # H-B
-    python -u -m experiments.phase5_quick_hypotheses fleet [--workers 6]   # H-C (short PyPSA re-solves)
+    python -u -m experiments.phase5_quick_hypotheses [--ref cong | soft] baselines     # H-A
+    python -u -m experiments.phase5_quick_hypotheses [--ref cong | soft] ranker        # H-B
+    python -u -m experiments.phase5_quick_hypotheses [--ref cong | soft] fleet [--workers 6]   # H-C (PyPSA re-solves)
 
-Metric (as item 5): captured k=4 / k=8 of the PyPSA-backcast MEF reduction (cap7d_soft, Delta 10), per Brussels day
-(visualization_scripts.phase4_hour_picking.day_capture). Outputs in results/phase5/quick_*.csv.
+Metric (as item 5): captured k=4 / k=8 of the PyPSA-backcast MEF reduction, per Brussels day
+(visualization_scripts.phase4_hour_picking.day_capture). --ref: the backcast scored on (default cong = the scoring MEF,
+pypsa_model.SCORING_TAG, 30 Nov; soft = the cap7d_soft backcast of the 26 Nov runs). H-C re-solves with the same
+model (cong: pypsa_model.response with anchor be_nom_cong). Outputs in results/phase5/quick_*{suffix}.csv
+(suffix '' for cong, '_ref-soft' for soft).
 No MPC runs; everything from saved result files, except H-C which re-solves PyPSA months.
 """
 import argparse
@@ -16,14 +19,16 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from price_signals import pypsa_model as pm
 from visualization_scripts.phase4_hour_picking import day_capture
 
 ROOT = Path(__file__).resolve().parents[1]
 P3 = ROOT / "results" / "phase3"
 OUT = ROOT / "results" / "phase5"
 BRU = "Europe/Brussels"
-BASE = "d10_floor_cost-main_pmax-cap7d_soft_link-0.99"
+BASE = pm.SOFT_TAG              # prefix of the day-ahead (forecast-input) runs
 YEARS = (2022, 2023)
+REF = "cong"                    # set from --ref in main()
 
 
 def _read(path, col=None):
@@ -32,8 +37,12 @@ def _read(path, col=None):
     return d if col is None else d[col]
 
 
-def ref_mef(year):
-    return _read(P3 / "pypsa" / f"{year}_{BASE}_hourly.csv", "mef_g_per_kwh")
+def ref_mef(year, ref=None):
+    return pm.load_mef(year, pm.REF_TAGS[ref or REF])
+
+
+def out_csv(name):
+    return OUT / f"{name}{pm.ref_suffix(REF)}.csv"
 
 
 def day_key(idx):
@@ -130,7 +139,7 @@ def cmd_baselines(a):
         print(f"{y} done", flush=True)
     out = pd.DataFrame(rows)
     OUT.mkdir(parents=True, exist_ok=True)
-    out.to_csv(OUT / "quick_baselines.csv", index=False, float_format="%.4g")
+    out.to_csv(out_csv("quick_baselines"), index=False, float_format="%.4g")
     with pd.option_context("display.width", 200, "display.max_rows", 100):
         print(out.pivot_table(index="signal", columns="year", values=["co2_k4", "cost_k4"]).round(1).to_string())
 
@@ -174,7 +183,7 @@ def cmd_ranker(a):
                      "co2_k8": capture(yte, p2, 8)})
     out = pd.DataFrame(rows)
     OUT.mkdir(parents=True, exist_ok=True)
-    out.to_csv(OUT / "quick_ranker.csv", index=False, float_format="%.4g")
+    out.to_csv(out_csv("quick_ranker"), index=False, float_format="%.4g")
     with pd.option_context("display.width", 200):
         print(out.round(1).to_string(index=False))
 
@@ -196,13 +205,22 @@ def shift_profile(mef: pd.Series, s_mwh_day: float, k: int) -> pd.Series:
 
 def _solve_month(args):
     import logging
-    from price_signals import pypsa_model as pm
     logging.disable(logging.WARNING)
-    year, month, variant, n_dw, k = args
+    year, month, variant, n_dw, k, ref = args
     inp = pm.load_inputs(year, "main", "cap7d_soft", 0.99)
     hours = [h for h in pm.months_of(inp["demand"].index) if h.tz_convert(BRU)[0].month == month][0]
-    mef = ref_mef(year).reindex(hours)
+    mef = ref_mef(year, ref).reindex(hours)
     dp = pd.Series(0.0, index=hours)
+    if ref == "cong":                      # anchored scoring model: base and shifted solves through response()
+        if variant == "base":
+            return {"year": year, "month": month, "variant": variant, "dwellings": 0, "k": 0, "co2_t": 0.0,
+                    "predicted_dco2_t": 0.0, "shift_mwh": 0.0, "shed_h": 0}
+        s = n_dw * FLEX_KWH_PER_YEAR / 365 * SHIFT_SHARE / 1000          # MWh per day
+        dp = shift_profile(mef, s, k)
+        r = pm.response(inp, hours, dp, anchor="be_nom_cong", year=year)
+        return {"year": year, "month": month, "variant": variant, "dwellings": n_dw, "k": k,
+                "co2_t": float(r["d_co2_t"].sum()), "predicted_dco2_t": float((mef * dp).sum() / 1000),
+                "shift_mwh": float(dp.clip(lower=0).sum()), "shed_h": int((~r["slack_ok"]).sum())}
     if variant != "base":
         s = n_dw * FLEX_KWH_PER_YEAR / 365 * SHIFT_SHARE / 1000          # MWh per day
         dp = shift_profile(mef, s, k)
@@ -222,16 +240,16 @@ def cmd_fleet(a):
     tasks = []
     for y in YEARS:
         for m in MONTHS:
-            tasks.append((y, m, "base", 0, 0))
+            tasks.append((y, m, "base", 0, 0, REF))
             for n_dw in (500_000, 1_000_000):
                 for k in (4, 8, 12):
-                    tasks.append((y, m, f"k{k}", n_dw, k))
+                    tasks.append((y, m, f"k{k}", n_dw, k, REF))
     t0 = time.time()
     with ProcessPoolExecutor(a.workers) as ex:
         res = list(ex.map(_solve_month, tasks))
     print(f"{len(tasks)} solves in {time.time() - t0:.0f} s", flush=True)
     d = pd.DataFrame(res)
-    base = d[d.variant == "base"].set_index(["year", "month"])["co2_t"]
+    base = d[d.variant == "base"].set_index(["year", "month"])["co2_t"]   # cong: co2_t is already the change (base 0)
     d["realized_dco2_t"] = d.apply(lambda r: r.co2_t - base[(r.year, r.month)], axis=1)
     v = d[d.variant != "base"]
     g = v.groupby(["dwellings", "k"])[["predicted_dco2_t", "realized_dco2_t", "shift_mwh", "shed_h"]].sum()
@@ -240,21 +258,25 @@ def cmd_fleet(a):
     gy = v.groupby(["year", "dwellings", "k"])[["predicted_dco2_t", "realized_dco2_t"]].sum()
     gy["ratio"] = gy["realized_dco2_t"] / gy["predicted_dco2_t"]
     OUT.mkdir(parents=True, exist_ok=True)
-    d.to_csv(OUT / "quick_fleet_months.csv", index=False, float_format="%.6g")
-    g.to_csv(OUT / "quick_fleet_summary.csv", float_format="%.4g")
+    d.to_csv(out_csv("quick_fleet_months"), index=False, float_format="%.6g")
+    g.to_csv(out_csv("quick_fleet_summary"), float_format="%.4g")
     with pd.option_context("display.width", 200):
         print(g.round(3).to_string())
         print(gy.round(3).to_string())
 
 
 def main():
+    global REF
     ap = argparse.ArgumentParser()
+    ap.add_argument("--ref", choices=tuple(pm.REF_TAGS), default="cong")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("baselines")
     sub.add_parser("ranker")
     f = sub.add_parser("fleet")
     f.add_argument("--workers", type=int, default=6)
     a = ap.parse_args()
+    REF = a.ref
+    print(f"reference: {REF} = {pm.REF_TAGS[REF]}", flush=True)
     {"baselines": cmd_baselines, "ranker": cmd_ranker, "fleet": cmd_fleet}[a.cmd](a)
 
 

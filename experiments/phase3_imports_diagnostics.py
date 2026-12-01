@@ -40,6 +40,10 @@ VARIANTS = {
     "np_box_be": (BASE + "_npbox-be", "cap7d_soft", "H5: BE net position within the flow-based min/max (JAO)"),
     "maxbex": (BASE + "_maxbex", "cap7d_soft", "H6: Core AC border limits = min(p99, hourly JAO MaxBex)"),
     "gb_decoupled": (BASE + "_fixlinks-gb", "cap7d_soft", "H7: the 3 GB links at observed flows (explicit auctions)"),
+    "anchor_be_nom": (BASE + "_anchor-be_nom", "cap7d_soft",
+                      "30 Nov: BE links at Elia DA nominations; +delta importable only where the border had room"),
+    "anchor_be_nom_cong": (BASE + "_anchor-be_nom_cong", "cap7d_soft",
+                           "30 Nov: only congested BE borders at the DA nominations (GB always), free where prices equal"),
 }
 
 

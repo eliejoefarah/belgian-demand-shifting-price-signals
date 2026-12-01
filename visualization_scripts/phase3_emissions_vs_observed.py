@@ -26,6 +26,8 @@ ZONES = ["BE", "FR", "NL", "DE_LU", "GB"]
 FUELS = ["gas", "hard_coal", "lignite", "oil"]
 FUEL_LABEL = {"gas": "gas", "hard_coal": "hard coal", "lignite": "lignite", "oil": "oil"}
 MODELS = {"pypsa_cap7d_soft": ("PyPSA cap7d_soft (default)", SERIES[0]),
+          # 30 Nov: BE links anchored on Elia's day-ahead nominations (temp_phase3_log.md "Anchored-BE-flows")
+          "pypsa_cap7d_soft_anchor_be_nom": ("PyPSA anchored on BE DA nominations", SERIES[6]),
           "pypsa_cap7d_soft_uc_be": ("PyPSA cap7d_soft + BE unit commitment", SERIES[3]),
           "pypsa_main": ("PyPSA main (uncapped)", SERIES[1]),
           "option_a": ("Option (a), BE merit order", SERIES[2])}
@@ -417,7 +419,7 @@ def deck_annual(df):
 def deck_monthly(df):
     """Monthly model - observed heatmaps per zone x fuel, one block per model (no UC variant)."""
     lim, norm = _heat_norm(df)
-    models = present(df, DECK_SKIP)
+    models = present(df, DECK_SKIP | {"pypsa_main"})        # 30 Nov: 4 blocks unreadable on a slide; main = sensitivity
     n_rows = {m: len(heat_rows(df, m)[0]) for m in models}
     fig = plt.figure(figsize=(16, 0.2 * sum(n_rows.values()) + 2.6))
     g = fig.add_gridspec(len(models), 2, height_ratios=[n_rows[m] + 1.2 for m in models],
@@ -456,7 +458,7 @@ def deck_duration(panels=(("BE", 2022), ("NL", 2022))):
     return fig
 
 
-def deck_cancellation(zones=("5 zones", "BE"), models=("pypsa_cap7d_soft", "option_a")):
+def deck_cancellation(zones=("5 zones", "BE"), models=("pypsa_cap7d_soft", "pypsa_cap7d_soft_anchor_be_nom", "option_a")):
     """Error at four aggregation levels, few panels, plain-word levels (30 Nov deck)."""
     c = pd.read_csv(RES / "emissions_vs_observed_cancellation.csv")
     levels = list(__import__("price_signals.emissions_vs_observed", fromlist=["LEVELS"]).LEVELS)
@@ -485,8 +487,8 @@ def deck_cancellation(zones=("5 zones", "BE"), models=("pypsa_cap7d_soft", "opti
     axes[0].set_ylabel("CO₂ error, % of observed")
     axes[0].set_ylim(bottom=0)
     h, l = axes[-1].get_legend_handles_labels()
-    fig.legend(h, l, loc="upper center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 1.0), fontsize=9.5)
-    fig.subplots_adjust(top=0.82, wspace=0.12)
+    fig.legend(h, l, loc="upper center", ncol=3, frameon=False, bbox_to_anchor=(0.5, 1.02), fontsize=9)
+    fig.subplots_adjust(top=0.80, wspace=0.12)
     return fig
 
 

@@ -1,14 +1,18 @@
 """Item 5: expected-MEF ensemble (temp_phase3_log.md, "Expected-MEF ensemble", pre-registered 26 Nov).
 
     python -u -m experiments.phase3_item5_ensemble run 2022 --workers 6     # 20 scenarios, resumable
+    python -u -m experiments.phase3_item5_ensemble run 2022 --anchored       # plan A3: anchored day-ahead model
     python -u -m experiments.phase3_item5_ensemble run 2023 --workers 6
-    python -u -m experiments.phase3_item5_ensemble score
+    python -u -m experiments.phase3_item5_ensemble score [--ref cong | soft]
 
 run: S scenario runs of the day-ahead PyPSA model (cap7d_soft, Delta 10, forecast inputs + a past day of
 demand/renewables errors, price_signals.mef_ensemble), one process per scenario. Each writes
 results/phase3/pypsa/ensemble/{year}_s{NN}_hourly.csv (MEF, marginal zone, BE price); existing files are skipped.
+--anchored (30 Nov, plan A3): same scenarios with the BE links anchored as the scoring model (be_nom_cong) on the
+day-ahead market result (ENTSO-E scheduled exchanges, 12:57 D-1) -> results/phase3/pypsa/ensemble_dam/.
 score: ensemble mean (and median) MEF per hour vs the backcast reference, same metrics and baselines as
-phase3_item5_forecast_eval, + convergence (first 10 vs 20) -> results/phase3/item5_ensemble_eval.csv.
+phase3_item5_forecast_eval (reference --ref: default the scoring MEF, soft = the 26 Nov cap7d_soft reference),
++ convergence (first 10 vs 20) -> results/phase3/item5_ensemble_eval{suffix}.csv.
 """
 import argparse
 import time
@@ -18,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from experiments.phase3_item5_forecast_eval import BASE, BRU, _mef
+from experiments.phase3_item5_forecast_eval import BASE, BRU, _mef, out_path, ref_arg
 from price_signals import mef_ensemble as me
 from price_signals import pypsa_model as pm
 from visualization_scripts.phase4_hour_picking import captured
@@ -29,8 +33,11 @@ OUT = ROOT / "results" / "phase3" / "item5_ensemble_eval.csv"
 S_DEFAULT, MIN_VALID = 20, 10
 
 
-def _scenario_file(year: int, s: int) -> Path:
-    return ENS / f"{year}_s{s:02d}_hourly.csv"
+ENS_DAM = ENS.with_name("ensemble_dam")
+
+
+def _scenario_file(year: int, s: int, anchored: bool = False) -> Path:
+    return (ENS_DAM if anchored else ENS) / f"{year}_s{s:02d}_hourly.csv"
 
 
 def error_pool(year: int) -> tuple[pd.DatetimeIndex, np.ndarray]:
@@ -47,7 +54,7 @@ def error_pool(year: int) -> tuple[pd.DatetimeIndex, np.ndarray]:
     return me.error_table({v: cat(act[v]) for v in me.VARS}, {v: cat(fc[v]) for v in me.VARS}, zones)
 
 
-def run_scenario(year: int, s: int, seed: int) -> str:
+def run_scenario(year: int, s: int, seed: int, anchored: bool = False) -> str:
     t0 = time.time()
     zones = list(pm.ZONES)
     fc = pm.load_forecast_inputs(year, "cap7d_soft")
@@ -55,20 +62,22 @@ def run_scenario(year: int, s: int, seed: int) -> str:
     delivery = me.local_day_hour(fc["demand"].index)[0].unique()
     src = me.draw_days(delivery, days, s, seed)
     inp = me.perturb(fc, days, err, src, zones)
-    res = pm.run_year(year, delta_mw=10.0, p_max="cap7d_soft", inp=inp, forecast=True)
+    kw = dict(anchor="be_nom_cong", anchor_source="dayahead_market") if anchored else {}
+    res = pm.run_year(year, delta_mw=10.0, p_max="cap7d_soft", inp=inp, forecast=True, **kw)
     h = res.hourly[["mef_g_per_kwh", "marginal_zone", "price_BE"]].copy()
-    ENS.mkdir(parents=True, exist_ok=True)
-    tmp = _scenario_file(year, s).with_suffix(".tmp")
+    f = _scenario_file(year, s, anchored)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
     h.to_csv(tmp)
-    tmp.replace(_scenario_file(year, s))
+    tmp.replace(f)
     return f"{year} s{s:02d}: {int(src.isna().sum())} zero-error days, {time.time() - t0:.0f} s"
 
 
 def cmd_run(a):
-    todo = [s for s in range(a.scenarios) if not _scenario_file(a.year, s).exists()]
+    todo = [s for s in range(a.scenarios) if not _scenario_file(a.year, s, a.anchored).exists()]
     print(f"{a.year}: {a.scenarios - len(todo)} scenarios done, {len(todo)} to run, {a.workers} workers", flush=True)
     with ProcessPoolExecutor(a.workers) as ex:
-        futs = {ex.submit(run_scenario, a.year, s, a.seed): s for s in todo}
+        futs = {ex.submit(run_scenario, a.year, s, a.seed, a.anchored): s for s in todo}
         for f in as_completed(futs):
             try:
                 print("  " + f.result(), flush=True)
@@ -76,8 +85,8 @@ def cmd_run(a):
                 print(f"  {a.year} s{futs[f]:02d} FAILED: {e!r}", flush=True)
 
 
-def ensemble(year: int, n: int) -> dict[str, pd.Series] | None:
-    files = [_scenario_file(year, s) for s in range(n)]
+def ensemble(year: int, n: int, anchored: bool = False) -> dict[str, pd.Series] | None:
+    files = [_scenario_file(year, s, anchored) for s in range(n)]
     if not all(f.exists() for f in files):
         return None
     m = pd.concat({i: _mef_file(f) for i, f in enumerate(files)}, axis=1)
@@ -92,9 +101,11 @@ def _mef_file(f: Path) -> pd.Series:
 
 
 def cmd_score(a):
+    out_file = out_path(OUT, a.ref)
+    print(f"reference: {a.ref} = {pm.REF_TAGS[a.ref]}")
     rows, cap_rows = [], []
     for year in (2022, 2023):
-        ref = _mef(year, BASE)
+        ref = _mef(year, pm.REF_TAGS[a.ref])
         full = ensemble(year, a.scenarios)
         if ref is None or full is None:
             print(f"{year}: reference or some of the {a.scenarios} scenarios missing, skipped")
@@ -126,7 +137,7 @@ def cmd_score(a):
     cap = pd.concat(cap_rows).pivot_table(index=["year", "variant"], columns="k", values="captured_pct")
     cap.columns = [f"captured_k{k}_pct" for k in cap.columns]
     out = out.merge(cap.reset_index(), on=["year", "variant"], how="left")
-    out.to_csv(OUT, index=False, float_format="%.4g")
+    out.to_csv(out_file, index=False, float_format="%.4g")
     with pd.option_context("display.width", 200):
         print(out.set_index(["year", "variant"]).round(2).to_string())
     ens = f"ens{a.scenarios}_mean"
@@ -142,7 +153,7 @@ def cmd_score(a):
               f"({'pass' if gap >= 20 else 'fail'}); first-half vs full {conv:.1f} points"
               f"{' (> 3: not converged)' if conv > 3 else ''}")
     print("VERDICT:", "usable" if len(passes) == 2 and all(passes) else "not usable -> item 5 closed with option 1")
-    print(f"saved {OUT.relative_to(ROOT)}")
+    print(f"saved {out_file.relative_to(ROOT)}")
 
 
 def main():
@@ -153,8 +164,10 @@ def main():
     r.add_argument("--scenarios", type=int, default=S_DEFAULT)
     r.add_argument("--workers", type=int, default=6)
     r.add_argument("--seed", type=int, default=0)
+    r.add_argument("--anchored", action="store_true", help="plan A3: anchored day-ahead model (ensemble_dam/)")
     sc = sub.add_parser("score")
     sc.add_argument("--scenarios", type=int, default=S_DEFAULT)
+    ref_arg(sc)
     a = ap.parse_args()
     cmd_run(a) if a.cmd == "run" else cmd_score(a)
 

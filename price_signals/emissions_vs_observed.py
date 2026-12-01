@@ -51,7 +51,10 @@ TYPE_FUEL = zi.DISPATCHABLE                              # ENTSO-E type -> fuel
 PYPSA_VARIANTS = {"pypsa_cap7d_soft": "d10_floor_cost-main_pmax-cap7d_soft_link-0.99",
                   "pypsa_main": "d10_floor_cost-main_pmax-main_link-0.99",
                   # unit commitment step 1 (BE merit units), 25 Nov; used only where its run files exist
-                  "pypsa_cap7d_soft_uc_be": "d10_floor_cost-main_pmax-cap7d_soft_link-0.99_uc-be"}
+                  "pypsa_cap7d_soft_uc_be": "d10_floor_cost-main_pmax-cap7d_soft_link-0.99_uc-be",
+                  # 30 Nov: BE links anchored on Elia's day-ahead nominations; used only where its run files exist
+                  "pypsa_cap7d_soft_anchor_be_nom": "d10_floor_cost-main_pmax-cap7d_soft_link-0.99_anchor-be_nom",
+                  "pypsa_cap7d_soft_anchor_be_nom_cong": "d10_floor_cost-main_pmax-cap7d_soft_link-0.99_anchor-be_nom_cong"}
 EUTL_COUNTRIES = {"BE": ["BE"], "FR": ["FR"], "NL": ["NL"], "DE_LU": ["DE", "LU"]}
 # NISRA/DAERA NI GHG inventory 1990-2023 bulletin, section "Electricity Supply": "Emissions decreased
 # by 0.9 MtCO2e (28.8%) compared to 2022 for production of electricity" -> 2022 = 0.9 / 0.288, 2023 = 2022 - 0.9 (MtCO2e, used as CO2;

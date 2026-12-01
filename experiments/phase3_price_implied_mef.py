@@ -1,6 +1,6 @@
 """Price-implied day-ahead MEF (30 Nov): read the marginal plant off tomorrow's published day-ahead prices.
 
-    python -u -m experiments.phase3_price_implied_mef
+    python -u -m experiments.phase3_price_implied_mef [--ref cong | soft]
 
 Design and pre-fixed reading: temp_phase3_log.md, "Price-implied day-ahead MEF". Per hour:
 - coupled set = BE + each of FR, NL, DE_LU whose observed day-ahead price is within TAU of BE's (SDAC results,
@@ -11,16 +11,20 @@ Design and pre-fixed reading: temp_phase3_log.md, "Price-implied day-ahead MEF".
   price_soft: rates weighted by exp(-|cost - price| / SIGMA).
 Day-ahead variants use the 14:00 D-1 inputs (pypsa_inputs_forecast: lagged fuel/CO2 prices, announced availability);
 price_nearest_backcast uses the backcast inputs (diagnostic only, not computable day-ahead).
-Scored like every item-5 signal: k=4 / k=8 captured % of the PyPSA backcast MEF (cap7d_soft, d10) and within-day
-Spearman, on the hours where the ensemble mean, persistence and the new signals all exist.
-Writes results/phase3/price_implied_mef_eval.csv and results/phase3/price_implied_mef_{year}_hourly.csv.
+Scored like every item-5 signal: k=4 / k=8 captured % of a PyPSA backcast MEF (--ref: default the scoring MEF,
+soft = the 30 Nov cap7d_soft reference) and within-day Spearman, on the hours where the ensemble mean, persistence and
+the new signals all exist.
+Writes results/phase3/price_implied_mef_eval{suffix}.csv and results/phase3/price_implied_mef_{year}_hourly{suffix}.csv.
 """
+import argparse
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from experiments.phase3_item5_ensemble import BASE, _mef, ensemble
+from experiments.phase3_item5_forecast_eval import ref_arg
+from price_signals import pypsa_model as pm
 from visualization_scripts.phase4_hour_picking import captured
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,9 +80,14 @@ def price_implied(year: int, inputs: str) -> pd.DataFrame:
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ref_arg(ap)
+    a = ap.parse_args()
+    sfx = pm.ref_suffix(a.ref)
+    print(f"reference: {a.ref} = {pm.REF_TAGS[a.ref]}")
     rows = []
     for year in (2022, 2023):
-        ref = _mef(year, BASE)
+        ref = _mef(year, pm.REF_TAGS[a.ref])
         ens = ensemble(year, N_ENS)
         fc = price_implied(year, "pypsa_inputs_forecast")
         bc = price_implied(year, "pypsa_inputs")
@@ -86,7 +95,7 @@ def main():
         out = fc.rename(columns={"nearest": "price_nearest", "soft": "price_soft"})
         out["price_nearest_backcast"] = bc["nearest"].reindex(out.index)
         out["pypsa_backcast"] = ref.reindex(out.index)
-        out.to_csv(RES / f"price_implied_mef_{year}_hourly.csv", float_format="%.4g")
+        out.to_csv(RES / f"price_implied_mef_{year}_hourly{sfx}.csv", float_format="%.4g")
         sig = {"naive_persist_2d": ref.shift(48, freq="h").reindex(ref.index),
                "naive_persist_7d": ref.shift(168, freq="h").reindex(ref.index),
                "pypsa_dayahead": _mef(year, BASE + "_fc").reindex(ref.index),
@@ -110,7 +119,7 @@ def main():
         print(f"      coupled zones incl. BE (% of hours): "
               f"{fc['coupled_zones'].value_counts(normalize=True).mul(100).round(1).sort_index().to_dict()}")
     r = pd.DataFrame(rows)
-    r.to_csv(RES / "price_implied_mef_eval.csv", index=False, float_format="%.4g")
+    r.to_csv(RES / f"price_implied_mef_eval{sfx}.csv", index=False, float_format="%.4g")
     with pd.option_context("display.width", 200):
         print(r.pivot(index="signal", columns="year", values=["captured_k4_pct", "within_day_spearman"]).round(2))
 

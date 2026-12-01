@@ -28,7 +28,9 @@ OUT = ROOT / "results" / "phase3" / "item5_response_check.csv"
 DELTA = 10.0                                            # MW of the MEF perturbation (d10 runs)
 VARIANTS = {"cap7d_soft": "d10_floor_cost-main_pmax-cap7d_soft_link-0.99",
             "main": "d10_floor_cost-main_pmax-main_link-0.99",
-            "cap7d_soft_uc_be": "d10_floor_cost-main_pmax-cap7d_soft_link-0.99_uc-be"}
+            "cap7d_soft_uc_be": "d10_floor_cost-main_pmax-cap7d_soft_link-0.99_uc-be",
+            "cap7d_soft_anchor_be_nom": "d10_floor_cost-main_pmax-cap7d_soft_link-0.99_anchor-be_nom",
+            "cap7d_soft_anchor_be_nom_cong": "d10_floor_cost-main_pmax-cap7d_soft_link-0.99_anchor-be_nom_cong"}
 ZONES = ("BE", "FR", "NL", "DE_LU", "GB")
 BE_BORDERS = ("FR", "NL", "DE_LU", "GB")
 

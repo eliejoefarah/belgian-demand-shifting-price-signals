@@ -1,6 +1,6 @@
 """Fleet-scale MEF (25 Nov): does a larger perturbation make the PyPSA MEF smoother and predictable day-ahead?
 
-    python -u -m experiments.phase3_item5_delta_eval
+    python -u -m experiments.phase3_item5_delta_eval [--anchor be_nom_cong]
 
 Pre-registered in temp_phase3_log.md, "Fleet-scale MEF". For each perturbation size Delta in (10, 100, 500) MW and
 year, from the saved runs (backcast d{Delta} and forecast d{Delta}_fc; missing runs are skipped):
@@ -9,8 +9,11 @@ year, from the saved runs (backcast d{Delta} and forecast d{Delta}_fc; missing r
 - predictability: forecast MEF vs backcast MEF at the same Delta (Phase 4 `captured`, k = 4 / 8, within-day
   Spearman), vs persistence of the backcast (2 d / 7 d);
 - the option (a) via-model signal (Phase 4) scored on the PyPSA backcast at that Delta.
-Writes results/phase3/item5_delta_eval.csv.
+--anchor be_nom_cong (30 Nov, plan A4): the backcast at each Delta is the scoring model (runs
+`phase3_run_pypsa YEAR --delta D --anchor be_nom_cong`); the day-ahead signal stays the cap7d_soft forecast run at the
+same Delta. Writes results/phase3/item5_delta_eval.csv (or item5_delta_eval_anchor-be_nom_cong.csv).
 """
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -50,13 +53,18 @@ def score(ref: pd.Series, signals: dict) -> list[dict]:
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--anchor", choices=("be_nom_cong",), default=None)
+    a = ap.parse_args()
+    anc = f"_anchor-{a.anchor}" if a.anchor else ""
+    out_file = OUT.with_name(OUT.stem + anc + OUT.suffix)
     via = pd.read_parquet(ROOT / "results" / "phase4" / "mef_via_model_hourly.parquet")
     via.index = pd.to_datetime(via.index, utc=True)
     rows = []
     for year in (2022, 2023):
         for delta in DELTAS:
             tag = f"d{delta}{REST}"
-            ref = _mef(year, tag)
+            ref = _mef(year, tag + anc)
             if ref is None:
                 print(f"{year} d{delta}: backcast run missing, skipped")
                 continue
@@ -75,14 +83,14 @@ def main():
             for r in score(ref, sig):
                 rows.append({**smooth, **r})
     out = pd.DataFrame(rows)
-    out.to_csv(OUT, index=False, float_format="%.4g")
+    out.to_csv(out_file, index=False, float_format="%.4g")
     with pd.option_context("display.width", 220, "display.max_rows", 100):
         print(out.drop_duplicates(["year", "delta_mw"])[["year", "delta_mw", "mef_mean", "nan_h", "extreme_pct",
                                                          "lag1_autocorr", "within_day_std"]].round(2).to_string(index=False))
         print()
         print(out.set_index(["year", "delta_mw", "signal"])[["hours", "captured_k4_pct", "captured_k8_pct",
                                                              "within_day_spearman"]].round(2).to_string())
-    print(f"\nsaved {OUT.relative_to(ROOT)}")
+    print(f"\nsaved {out_file.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

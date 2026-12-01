@@ -148,21 +148,25 @@ def fig_response(out):
     cats = [("ccgt_hourly_pct", "10 BE CCGTs"), ("net_imports_hourly_pct", "net imports")]
     for ax, y in zip(axes, (2022, 2023)):
         x = np.arange(len(cats))
-        o = [d.loc[(y, "observed"), c] for c, _ in cats]
-        m = [d.loc[(y, "cap7d_soft"), c] for c, _ in cats]
-        ax.bar(x - 0.19, o, width=0.36, color=MUTED, label="observed")
-        ax.bar(x + 0.19, m, width=0.36, color=SERIES[0], label="PyPSA (cap7d_soft)")
-        for xi in x:
-            ax.text(xi - 0.19, o[xi] + 1, f"{o[xi]:.0f}", ha="center", fontsize=7)
-            ax.text(xi + 0.19, m[xi] + 1, f"{m[xi]:.0f}", ha="center", fontsize=7)
-        bias = d.loc[(y, "cap7d_soft"), "mef_bias_hourly_pct"]
-        ax.set_title(f"{y}: MEF bias indicator +{bias:.1f} %", loc="left", fontsize=9)
+        series = [("observed", "observed", MUTED), ("cap7d_soft", "PyPSA (cap7d_soft)", SERIES[0]),
+                  ("cap7d_soft_anchor_be_nom", "PyPSA anchored on DA nominations", SERIES[6])]
+        series = [t for t in series if (y, t[0]) in d.index]
+        w = 0.8 / len(series)
+        for j, (v, lab, col) in enumerate(series):
+            vals = [d.loc[(y, v), c] for c, _ in cats]
+            xs = x + (j - (len(series) - 1) / 2) * w
+            ax.bar(xs, vals, width=w * 0.92, color=col, label=lab)
+            for xi, val in zip(xs, vals):
+                ax.text(xi, val + 1, f"{val:.0f}", ha="center", fontsize=7)
+        bias = [f"{d.loc[(y, v), 'mef_bias_hourly_pct']:+.1f} %" for v, _, _ in series[1:]]
+        ax.set_title(f"{y}: MEF bias indicator " + " / ".join(bias), loc="left", fontsize=8.5)
         ax.set_xticks(x, [l for _, l in cats])
-        ax.set_ylim(0, 55)
+        ax.set_ylim(0, 50)
         tidy(ax)
     axes[0].set_ylabel("share of hourly residual-\nload changes met (%)")
-    axes[0].legend(frameon=False, fontsize=7.5, loc="upper right")
-    fig.tight_layout()
+    h, l = axes[0].get_legend_handles_labels()
+    fig.legend(h, l, frameon=False, fontsize=7.5, loc="upper center", ncol=len(l), bbox_to_anchor=(0.5, 1.0))
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
     save(fig, out, "d30_response_shares.png")
 
 
@@ -171,15 +175,20 @@ def fig_price_consistency(out):
     d = pd.read_csv(P3 / "coupling_aware_mef_price.csv")
     d = d[(d.tau == 1) & (d.partial_rule == "pypsa")]
     fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.8), sharey=True)
-    models = [("mae_option_a", "option (a), BE merit order", MUTED), ("mae_pypsa", "PyPSA, 5 zones", SERIES[0])]
+    an = pd.read_csv(P3 / "anchor_eval.csv")
+    an = an[(an.test == "price_consistency") & (an.model == "anchor_be_nom")].set_index(["year", "subset"])["value"]
+    d = d.copy()
+    d["mae_anchor"] = [an.get((y, r), np.nan) for y, r in zip(d.year, d.regime)]
+    models = [("mae_option_a", "option (a), BE merit order", MUTED), ("mae_pypsa", "PyPSA, 5 zones", SERIES[0]),
+              ("mae_anchor", "PyPSA anchored on DA nominations", SERIES[6])]
     regimes = [("all", "all hours"), ("separated", "BE price-separated\nhours")]
-    w = 0.36
+    w = 0.8 / len(models)
     for ax, y in zip(axes, (2022, 2023)):
         g = d[d.year == y].set_index("regime")
         for i, (reg, _) in enumerate(regimes):
             for j, (c, lab, col) in enumerate(models):
                 v = g.loc[reg, c]
-                x = i + (j - 0.5) * w
+                x = i + (j - (len(models) - 1) / 2) * w
                 ax.bar(x, v, width=w * 0.92, color=col, label=lab if i == 0 else None)
                 ax.text(x, v + 1, f"{v:.0f}", ha="center", fontsize=8)
         ax.set_title(str(y), loc="left", fontsize=9, fontweight="bold")
@@ -200,11 +209,13 @@ def _cap(df, year, **sel):
 
 
 def fig_signal_capture(out):
-    fe = pd.read_csv(P3 / "item5_forecast_eval.csv")
+    # 30 Nov deck = the cap7d_soft reference as presented (the default files moved to the scoring MEF the same evening;
+    # re-scored table: results/phase3/item5_rescore.csv)
+    fe = pd.read_csv(P3 / "item5_forecast_eval_ref-soft.csv")
     sv = pd.read_csv(P3 / "item5_signal_vs_pypsa.csv")
     ca = pd.read_csv(P3 / "coupling_aware_mef_signal.csv")
     de = pd.read_csv(P3 / "item5_delta_eval.csv")
-    en = pd.read_csv(P3 / "item5_ensemble_eval.csv")
+    en = pd.read_csv(P3 / "item5_ensemble_eval_ref-soft.csv")
     rows = []
     for y in (2022, 2023):
         best = max(_cap(fe, y, variant="persist_2d"), _cap(fe, y, variant="persist_7d"))
@@ -267,17 +278,26 @@ def fig_knife_edge(out, start="2023-03-06", days=4):
 
 
 def fig_horizon(out):
-    """Grid-side value of looking past the MPC window (30 Nov: device panel and reach markers removed)."""
+    """Value of looking past the MPC window, scoring MEF, perfect foresight (30 Nov evening, Julian point 4):
+    any 4 hours (no device limits, part 1) vs each device's own window (part 3, both years pooled)."""
     g = pd.read_csv(ROOT / "results/phase4/item8_horizon_value_grid_mpc_window.csv")
+    c = pd.read_csv(ROOT / "results/phase4/item8_horizon_value_constrained.csv")
     fig, ax = plt.subplots(figsize=(5.6, 3.0))
-    for (ser, k), col, lab in ((("pypsa_mef", 4), SERIES[0], "PyPSA marginal CO$_2$"),
-                               (("gas_share", 4), SERIES[1], "BE gas share")):
-        s = g[(g.series == ser) & (g.k == k)].sort_values("lead_h")
-        ax.plot(s.lead_h, s.extra_vs_mpc_window_pct, color=col, lw=2, marker="o", ms=4, label=lab)
+    s = g[(g.series == "pypsa_mef") & (g.k == 4)].sort_values("lead_h")
+    ax.plot(s.lead_h, s.extra_vs_mpc_window_pct, color=SERIES[0], lw=2, marker="o", ms=4,
+            label="no device limits (4 cleanest hours)")
+    for dev, col, lab in (("total", SERIES[1], "device windows: all devices"),
+                          ("water_heater", SERIES[2], "water heaters"), ("ev", SERIES[3], "EVs")):
+        d = c[c.device == dev].groupby("lead_h")["reduction_t"].sum()
+        ax.plot(d.index, 100 * (d / d.loc[0] - 1), color=col, lw=2 if dev == "total" else 1.2, marker="o",
+                ms=4 if dev == "total" else 3, label=lab)
+    tot = c[c.device == "total"].groupby("lead_h")["reduction_t"].sum()
+    ax.annotate(f"device windows: +{100 * (tot.max() / tot.loc[0] - 1):.0f} %, flat from ~48 h", xy=(96, 4),
+                xytext=(70, 30), fontsize=7.5, color=INK, arrowprops=dict(arrowstyle="-", color=MUTED, lw=0.8))
     ax.set_xlabel("hours added after the MPC window")
     ax.set_ylabel("extra reduction vs the MPC's\nown window, perfect foresight (%)")
     ax.set_xticks([0, 24, 48, 72, 96, 120, 144])
-    ax.legend(frameon=False, fontsize=7.5, loc="lower right")
+    ax.legend(frameon=False, fontsize=7, loc="upper left")
     tidy(ax)
     fig.tight_layout()
     save(fig, out, "d30_horizon_value.png")

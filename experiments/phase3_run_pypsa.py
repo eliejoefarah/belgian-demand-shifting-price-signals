@@ -94,6 +94,13 @@ def main():
                          "limits); be = only BE forecast, other zones actual (decomposition)")
     ap.add_argument("--uc", default=None, choices=["be"],
                     help="linearised unit commitment (ENTSO-E PEMMDB parameters): be = the 10 BE merit units")
+    ap.add_argument("--anchor", default=None, choices=["be_nom", "be_nom_cong"],
+                    help="30 Nov: BE links at Elia's day-ahead nominations (ods020) in the base solve; the +delta may be "
+                         "imported only over borders with room (equal observed DA price; GB headroom), at most delta; be_nom_cong = "
+                         "fix only the borders congested in reality (prices differ; GB always), free where prices were equal")
+    ap.add_argument("--anchor-source", default="ods020", choices=["ods020", "dayahead_market", "dayahead_market_gbfree"],
+                    help="30 Nov (plan A3): anchor flows from Elia ods020 nominations (backcast, default) or the ENTSO-E "
+                         "day-ahead market result (day-ahead model; tag suffix _dam)")
     a = ap.parse_args()
     link_q = a.link_q if a.link_q == "max" else float(a.link_q)
     t0 = time.time()
@@ -101,6 +108,8 @@ def main():
     if a.forecast:
         if a.fix_links or a.np_box or a.maxbex or a.fr_nuclear_observed or a.cost != "main" or a.link_q != "0.99":
             ap.error("--forecast runs the main setting only (no diagnostics / sensitivities on top)")
+        if a.anchor and a.anchor_source == "ods020":
+            ap.error("--forecast with --anchor needs --anchor-source dayahead_market (ods020 closes 14:30 D-1)")
         inp = pm.load_forecast_inputs(a.year, a.p_max, a.forecast)
     else:
         inp = pm.load_inputs(a.year, a.cost, a.p_max, link_q, a.fr_nuclear_observed, a.np_box, a.maxbex)
@@ -111,7 +120,8 @@ def main():
         r = pm.run_year(a.year, delta_mw=a.delta, floor=not a.no_floor, cost=a.cost, p_max=a.p_max,
                         link_q=link_q, fix_links=fix, inp=inp, months=[m], uc=a.uc,
                         fr_nuclear_observed=a.fr_nuclear_observed, np_box=a.np_box, maxbex=a.maxbex,
-                        forecast=(True if a.forecast == "all" else a.forecast) or False)
+                        forecast=(True if a.forecast == "all" else a.forecast) or False, anchor=a.anchor,
+                        anchor_source=a.anchor_source)
         chunks.append(r)
         print(f"  month {i}/12 solved ({time.time() - t0:.0f} s)", flush=True)
     res = pm.PypsaResult(a.year, chunks[0].settings, pd.concat([c.hourly for c in chunks]),

@@ -18,6 +18,14 @@ Writes, per year, results/phase3/grid_signals_{year}_hourly.csv (UTC index, 8760
   mef_beta03_362, mef_beta03_517, mef_beta10_362, mef_beta10_517.
 - average-factor signals from the ENTSO-E generation mix (price_signals.carbon_intensity,
   production-based): gas_share (0-1), aef_direct_g_per_kwh, aef_lifecycle_g_per_kwh.
+- PyPSA 5-zone MEFs (30 Nov, plan A4; saved runs of experiments.phase3_run_pypsa, read with
+  price_signals.pypsa_model.load_hourly): pypsa_mef_g_per_kwh = THE SCORING MEF (soft cap + BE links
+  anchored on the DA nominations where congested, SCORING_TAG), pypsa_marginal_zone, pypsa_dco2_share_<zone>
+  (share of the marginal tonne emitted in each zone); robustness set pypsa_soft_mef_g_per_kwh (cap7d_soft),
+  pypsa_be_nom_mef_g_per_kwh (diagnostic: asymmetric), price_implied_backcast_mef_g_per_kwh (observed DA
+  prices + actual fuel prices, nearest tranche); day-ahead candidate feature price_implied_soft_mef_g_per_kwh
+  (DA prices + 14:00 D-1 inputs, sigma 10; experiments.phase3_price_implied_mef). NaN where a slack responds.
+  Column mef_g_per_kwh stays option (a)'s merit-order MEF (read by other scripts).
 Hourly because the generation data are hourly; dispatch_model.to_quarter_hours repeats a
 value over its four quarter-hours when the 15-min MPC needs it.
 
@@ -30,6 +38,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from price_signals import pypsa_model as pm
 from price_signals.carbon_intensity import compute_intensity, gas_share
 from price_signals.dispatch_model import run_year
 from price_signals.emission_factors import PGLIB_CO2_FACTORS
@@ -68,6 +77,7 @@ def export_year(year: int) -> tuple[pd.DataFrame, list[dict]]:
     df["gas_share"] = gas_share(mix).reindex(df.index)
     df["aef_direct_g_per_kwh"] = compute_intensity(mix, "direct").reindex(df.index)
     df["aef_lifecycle_g_per_kwh"] = compute_intensity(mix, "lifecycle").reindex(df.index)
+    add_pypsa(df, year)
 
     summary = []
     for col in [c for c in df.columns if c.startswith("mef_")]:
@@ -84,7 +94,39 @@ def export_year(year: int) -> tuple[pd.DataFrame, list[dict]]:
         summary.append({"year": year, "variant": col, "mean": m.mean(), "std": m.std(),
                         "p5": m.quantile(0.05), "p50": m.median(), "p95": m.quantile(0.95),
                         "spearman_vs_main": m.corr(df["mef_g_per_kwh"], method="spearman")})
+    for col in PYPSA_COLS:
+        m = df[col]
+        summary.append({"year": year, "variant": col, "mean": m.mean(), "std": m.std(),
+                        "p5": m.quantile(0.05), "p50": m.median(), "p95": m.quantile(0.95),
+                        "spearman_vs_main": m.corr(df["mef_g_per_kwh"], method="spearman"),
+                        "spearman_vs_scoring": m.corr(df["pypsa_mef_g_per_kwh"], method="spearman"),
+                        "nan_hours": int(m.isna().sum())})
     return df, summary
+
+
+PYPSA_COLS = ("pypsa_mef_g_per_kwh", "pypsa_soft_mef_g_per_kwh", "pypsa_be_nom_mef_g_per_kwh",
+              "price_implied_backcast_mef_g_per_kwh", "price_implied_soft_mef_g_per_kwh")
+
+
+def add_pypsa(df: pd.DataFrame, year: int) -> None:
+    """PyPSA scoring MEF + robustness set + price-implied MEFs (see the module docstring)."""
+    h = pm.load_hourly(year, pm.SCORING_TAG)
+    if h is None:
+        raise FileNotFoundError(f"{year}: scoring run {pm.SCORING_TAG} missing (experiments.phase3_run_pypsa "
+                                f"{year} --anchor be_nom_cong)")
+    h = h.reindex(df.index)
+    df["pypsa_mef_g_per_kwh"] = h["mef_g_per_kwh"]
+    df["pypsa_marginal_zone"] = h["marginal_zone"]
+    d = h[[f"d_co2_t_{z}" for z in pm.ZONES]]
+    tot = d.sum(axis=1)
+    for z in pm.ZONES:
+        df[f"pypsa_dco2_share_{z}"] = (d[f"d_co2_t_{z}"] / tot).where(tot.abs() > 1e-9)
+    df["pypsa_soft_mef_g_per_kwh"] = pm.load_mef(year, pm.SOFT_TAG).reindex(df.index)
+    df["pypsa_be_nom_mef_g_per_kwh"] = pm.load_mef(year, pm.ROBUSTNESS_TAGS["be_nom"]).reindex(df.index)
+    pi = pd.read_csv(OUT / f"price_implied_mef_{year}_hourly.csv", index_col=0)
+    pi.index = pd.to_datetime(pi.index, utc=True)
+    df["price_implied_backcast_mef_g_per_kwh"] = pi["price_nearest_backcast"].reindex(df.index)
+    df["price_implied_soft_mef_g_per_kwh"] = pi["price_soft"].reindex(df.index)
 
 
 def main():
